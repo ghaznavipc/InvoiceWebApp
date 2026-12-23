@@ -13,11 +13,11 @@ public class InvoiceDeleteVM : IValidatableObject
 
 	[Display(Name = "متن درخواستی")]
 	[Required(ErrorMessage = "وارد نمودن {0} الزامی می‌باشد.")]
-	public string DeleteText { get; set; } = default!;
+	public string? DeleteText { get; set; }
 
 	public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
 	{
-		if (!DeleteText.CleanString().Equals("پاک شود".CleanString()))
+		if (!DeleteText.CleanString()?.Equals("پاک شود") ?? true)
 			yield return new ValidationResult("واژه‌ی درخواستی به درستی وارد نشده است.", [nameof(DeleteText)]);
 	}
 }

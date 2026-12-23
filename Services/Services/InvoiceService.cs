@@ -16,36 +16,43 @@ public class InvoiceService : IInvoiceService
 	}
 
 
-	public async Task<bool> AnyAsync(int userId, int invoiceNumber, CancellationToken cancellationToken)
-		=> await _invoiceRepository.TableNoTracking.IgnoreQueryFilters().AnyAsync(i => i.UserId == userId && i.InvoiceNumber == invoiceNumber, cancellationToken);
-	public async Task<bool> AnyRefrencedToThisAsync(int userId, int invoiceNumber, CancellationToken cancellationToken)
-		=> await _invoiceRepository.TableNoTracking.IgnoreQueryFilters().AnyAsync(i => i.UserId == userId && i.PreviousInvoiceNumber == invoiceNumber, cancellationToken);
+	public async Task<bool> AnyAsync(int userId, int invoiceNumber, CancellationToken c)
+		=> await _invoiceRepository.TableNoTracking.IgnoreQueryFilters().AnyAsync(
+					i => i.UserId == userId && i.InvoiceNumber == invoiceNumber, c);
+	public async Task<bool> AnyRefrencedToThisAsync(int userId, int invoiceNumber, CancellationToken c)
+		=> await _invoiceRepository.TableNoTracking.IgnoreQueryFilters().AnyAsync(
+					i => i.UserId == userId && i.PreviousInvoiceNumber == invoiceNumber, c);
+
+	public async Task<Invoice?> GetAsync(int userId, int invoiceNumber, CancellationToken c)
+		=> await _invoiceRepository.TableNoTracking.SingleOrDefaultAsync(
+					i => i.UserId == userId && i.InvoiceNumber == invoiceNumber, c);
+
+    public async Task<IEnumerable<InvoiceOverviewVM?>> GetAsync(int userId, CancellationToken cancellationToken)
+		=> await _invoiceRepository.TableNoTracking.Where(i => i.UserId == userId)
+            .Select(i => new InvoiceOverviewVM
+            {
+                InvoiceNumber = i.InvoiceNumber,
+                InvoiceType = i.InvoiceType,
+                CustomerFullName = i.CustomerFullName,
+                FinalPrice = i.FinalPrice,
+                CurrencyType = i.CurrencyType,
+                SubmitDate = i.SubmitDate,
+                PreviousInvoiceNumber = i.PreviousInvoiceNumber
+            }).ToListAsync(cancellationToken);
 
 
-	public async Task<Invoice?> GetAsync(int userId, int invoiceNumber, CancellationToken cancellationToken)
-		=> await _invoiceRepository.TableNoTracking.SingleOrDefaultAsync(i => i.UserId == userId && i.InvoiceNumber == invoiceNumber, cancellationToken);
-	public async Task<IEnumerable<InvoiceOverviewVM?>> GetAsync(int userId, CancellationToken cancellationToken)
+    public async Task<bool> CreateAsync(InvoiceCreateVM vM, int userId, CancellationToken cancelToken)
 	{
-		var invoicePreviewVMList = await _invoiceRepository.TableNoTracking.Where(i => i.UserId == userId)
-			.Select(i => new InvoiceOverviewVM
-			{
-				InvoiceNumber = i.InvoiceNumber,
-				InvoiceType = i.InvoiceType,
-				CustomerFullName = i.CustomerFullName,
-				FinalPrice = i.FinalPrice,
-				CurrencyType = i.CurrencyType,
-				SubmitDate = i.SubmitDate,
-				PreviousInvoiceNumber = i.PreviousInvoiceNumber
-			}).ToListAsync(cancellationToken);
+		// manage InvoiceNumber (id)
 
-		return invoicePreviewVMList;
-	}
-	public async Task<bool> CreateAsync(InvoiceCreateVM vM, int userId, CancellationToken cancellationToken)
-	{
-		if (vM.InvoiceNumber <= 0 || await AnyAsync(userId, vM.InvoiceNumber, cancellationToken))
+		if (vM.InvoiceNumber <= 0 || await AnyAsync(userId, vM.InvoiceNumber, cancelToken).ConfigureAwait(false))
 			vM.InvoiceNumber = GenerateUniqueId(userId);
 
-        await CreateNewCustomerIfNotAny(vM.CustomerFullName, userId, cancellationToken);
+        // manage customer name
+        await CreateCustumerIfNotExists(userId, vM.CustomerFullName, cancelToken).ConfigureAwait(false);
+
+
+        // create invoice
 
         ICollection<Row> rows = RowVMsToRows(vM, userId);
 
@@ -66,15 +73,16 @@ public class InvoiceService : IInvoiceService
 		};
 		invoice.CalculatePrivateFields();
 
-		await _invoiceRepository.AddAsync(invoice, cancellationToken);
+		await _invoiceRepository.AddAsync(invoice, cancelToken).ConfigureAwait(false);
 		return true;
 	}
 
     public async Task UpdateAsync(InvoiceCreateVM vM, int userId, CancellationToken cancellationToken)
 	{
-		var invoice = await _invoiceRepository.GetByIdAsync(cancellationToken, userId, vM.InvoiceNumber);
+		var invoice = await _invoiceRepository.GetByIdAsync(cancellationToken, userId, vM.InvoiceNumber)
+						?? throw new NullReferenceException("مورد درخواستی برای بروزرسانی یافت نشد.");
 
-        await CreateNewCustomerIfNotAny(vM.CustomerFullName, userId, cancellationToken);
+        await CreateCustumerIfNotExists(userId, vM.CustomerFullName, cancellationToken).ConfigureAwait(false);
 
         ICollection<Row> rows = RowVMsToRows(vM, userId);
 
@@ -89,46 +97,45 @@ public class InvoiceService : IInvoiceService
 		invoice.SubmitDate = vM.WantToSubmit ? DateTime.Now : null;
 		invoice.CalculatePrivateFields();
 
-		await _invoiceRepository.UpdateAsync(invoice, cancellationToken);
+		await _invoiceRepository.UpdateAsync(invoice, cancellationToken).ConfigureAwait(false);
 	}
-	public async Task DeleteAsync(int userId, int invoiceNumber, CancellationToken cancellationToken)
+	public async Task DeleteAsync(int userId, int invoiceNumber, CancellationToken cancelToken)
 	{
 
-		var Invoice = await _invoiceRepository.GetByIdAsync(cancellationToken, userId, invoiceNumber);
-		if (Invoice is null)
-			throw new KeyNotFoundException("شماره فاکتور موردنظر یافت نشد.");
+		var Invoice = await _invoiceRepository.GetByIdAsync(cancelToken, userId, invoiceNumber)
+						?? throw new NullReferenceException("شماره فاکتور موردنظر یافت نشد.");
 
-
-		if (Invoice.SubmitDate.HasValue)
+        if (Invoice.SubmitDate.HasValue)
 		{
-			if (await _invoiceRepository.TableNoTracking.AnyAsync(i => i.UserId == userId && i.PreviousInvoiceNumber == invoiceNumber, cancellationToken))
-				throw new InvalidOperationException("یک یا چند فاکتور درحال اشاره به این شماره‌فاکتور هستند. برای پاک شدن این فاکتور ابتدا فاکتورهای ارجاع شده را پاک نمایید.");
+			if (await AnyRefrencedToThisAsync(userId, invoiceNumber, cancelToken).ConfigureAwait(false))
+				throw new InvalidOperationException(
+					"یک یا چند فاکتور درحال اشاره به این شماره‌فاکتور هستند. " +
+					"برای پاک شدن این فاکتور ابتدا فاکتورهای ارجاع شده را پاک نمایید.");
 
 			Invoice.IsDeleted = true;
-			await _invoiceRepository.UpdateAsync(Invoice, cancellationToken);
+			await _invoiceRepository.UpdateAsync(Invoice, cancelToken).ConfigureAwait(false);
 		}
 		else
 		{
-			await _invoiceRepository.DeleteAsync(Invoice, cancellationToken);
+			await _invoiceRepository.DeleteAsync(Invoice, cancelToken).ConfigureAwait(false);
 		}
 
 	}
 
-
-    private async Task CreateNewCustomerIfNotAny(string? customerFullName, int userId, CancellationToken cancellationToken)
+    private async Task CreateCustumerIfNotExists(int userId, string? customerFullName, CancellationToken cancelToken)
     {
-        if (customerFullName.HasValue())
-        {
-            customerFullName = customerFullName.CleanString();
+        if (!customerFullName.HasValue())
+            return;
 
-            var customer = await _customerRepository.GetByIdAsync(cancellationToken, userId, customerFullName);
+        bool exists = await _customerRepository.TableNoTracking.AnyAsync(
+                                c => c.UserId == userId && c.CustomerFullName == customerFullName,
+								cancelToken);
+        if (exists)
+			return;
 
-            if (customer is null)
-            {
-                customer = new Customer { UserId = userId, CustomerFullName = customerFullName };
-                await _customerRepository.AddAsync(customer, cancellationToken, saveNow: false);
-            }
-        }
+        await _customerRepository.AddAsync(
+            new Customer { UserId = userId, CustomerFullName = customerFullName },
+			cancelToken, saveNow: false);
     }
 
     private ICollection<Row> RowVMsToRows(InvoiceCreateVM vM, int userId)

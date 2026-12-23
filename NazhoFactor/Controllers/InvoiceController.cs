@@ -6,32 +6,31 @@ public class InvoiceController(IInvoiceService invoiceService) : Controller
 	private readonly IInvoiceService _invoiceService = invoiceService;
 
 
-    // GET: Invoice/List
+    // GET: Invoice
     [HttpGet("[controller]")]
-	public async Task<ActionResult> List(CancellationToken cancellationToken)
+	public async Task<ActionResult> List(CancellationToken cancelToken)
 	{
 		var userId = User.Identity!.GetUserId().ToInt();
-		var overviewVMs = await _invoiceService.GetAsync(userId, cancellationToken);
+		var overviewVMs = await _invoiceService.GetAsync(userId, cancelToken);
 
 		return View(overviewVMs);
 	}
 
     // GET: Invoice/5
     [HttpGet("[controller]/{id:int:required}")]
-	public async Task<ActionResult> Index(int id, CancellationToken cancellationToken)
+	public async Task<ActionResult> Index(int id, CancellationToken cancelToken)
 	{
 		var userId = User.Identity!.GetUserId().ToInt();
 
-		var invoice = await _invoiceService.GetAsync(userId: userId, invoiceNumber: id, cancellationToken);
+		var invoice = await _invoiceService.GetAsync(userId: userId, invoiceNumber: id, cancelToken);
 		if (invoice is null) return NotFound();
 
 		var invoiceVM = invoice.ToInvoiceDetailsVM();
 		return View(invoiceVM);
 	}
 
-	// GET: Invoice/Create
 	[HttpGet]
-	public async Task<ActionResult> Create(int id, CancellationToken cancellationToken)
+	public async Task<ActionResult> Create(int id, CancellationToken cancelToken)
 	{
 		var userId = User.Identity!.GetUserId().ToInt();
 
@@ -39,7 +38,7 @@ public class InvoiceController(IInvoiceService invoiceService) : Controller
 
 		if (id > 0)
 		{
-			var invoice = await _invoiceService.GetAsync(userId: userId, invoiceNumber: id, cancellationToken);
+			var invoice = await _invoiceService.GetAsync(userId: userId, invoiceNumber: id, cancelToken);
 			if (invoice is null)
 				return NotFound();
 
@@ -48,84 +47,76 @@ public class InvoiceController(IInvoiceService invoiceService) : Controller
 		}
 
 		vM.InvoiceNumber = _invoiceService.GenerateUniqueId(userId);
-		vM.CustomerFullNames = await _invoiceService.GetAllCustomerFullNamesAsync(userId, cancellationToken);
-		vM.ProductOrServiceTitles = await _invoiceService.GetAllProductOrServicesAsync(userId, cancellationToken);
+		vM.CustomerFullNames = await _invoiceService.GetAllCustomerFullNamesAsync(userId, cancelToken);
+		vM.ProductOrServiceTitles = await _invoiceService.GetAllProductOrServicesAsync(userId, cancelToken);
 
 		return View(vM);
 	}
 
-	// POST: Invoice/Create
 	[HttpPost]
 	[ValidateAntiForgeryToken]
-	public async Task<ActionResult> CreateAsync(InvoiceCreateVM vM, CancellationToken cancellationToken)
+	public async Task<ActionResult> CreateAsync(InvoiceCreateVM vM, CancellationToken cancelToken)
 	{
 		if (!ModelState.IsValid)
 			return View();
 
 		var userId = User.Identity!.GetUserId().ToInt();
 
-		await _invoiceService.CreateAsync(vM, userId, cancellationToken);
+		await _invoiceService.CreateAsync(vM, userId, cancelToken);
 		return RedirectToAction(nameof(List));
 	}
 
 
-	// GET: Invoice/Update/5
 	[HttpGet]
-	public async Task<ActionResult> Update(int id, CancellationToken cancellationToken)
-	{
+	public async Task<ActionResult> Update(int id, CancellationToken cancelToken)
+    {
 
-		var userId = User.Identity!.GetUserId().ToInt();
-		var invoice = await _invoiceService.GetAsync(userId: userId, invoiceNumber: id, cancellationToken);
-		if (invoice is null)
-			return NotFound();
+        int userId = User.Identity!.GetUserId().ToInt();
+        var invoice = await _invoiceService.GetAsync(userId: userId, invoiceNumber: id, cancelToken);
+        if (invoice is null)
+            return NotFound();
 
-		if (!invoice.SubmitDate.HasValue)
-		{
-			// Update is allowed for not submitted ones.
+        if (invoice.SubmitDate.HasValue)
+        {
+            if (await _invoiceService.AnyRefrencedToThisAsync(userId, invoiceNumber: id, cancelToken))
+            {
+                TempData["Type"] = "danger";
+                TempData["Message"] = "نمی‌توان چند فاکتور را به یکی عطف داد. در حال حاضر فاکتور دیگری به این فاکتور عطف دارد.";
 
-			var vM = invoice.ToInvoiceCreateVM();
+                return RedirectToAction(nameof(List));
+            }
 
-			vM.CustomerFullNames = await _invoiceService.GetAllCustomerFullNamesAsync(userId, cancellationToken);
-			vM.ProductOrServiceTitles = await _invoiceService.GetAllProductOrServicesAsync(userId, cancellationToken);
+            // create new with reference to previous
+            return RedirectToAction(nameof(Create), new { id });
+        }
 
-			return View(vM);
-		}
+        InvoiceCreateVM vM = invoice.ToInvoiceCreateVM();
+        vM.CustomerFullNames = await _invoiceService.GetAllCustomerFullNamesAsync(userId, cancelToken);
+        vM.ProductOrServiceTitles = await _invoiceService.GetAllProductOrServicesAsync(userId, cancelToken);
 
-		if (!await _invoiceService.AnyRefrencedToThisAsync(userId, invoiceNumber: id, cancellationToken))
-			return RedirectToAction(nameof(Create), new { id }); // create a new one that reference on it.
+        return View(vM);
+    }
 
-		// not allowed to reference multiple
-		TempData["Type"] = "danger";
-		TempData["Message"] = "نمی‌توان چند فاکتور را به یکی عطف داد. در حال حاضر فاکتور دیگری به این فاکتور عطف دارد.";
-
-		return RedirectToAction(nameof(List));
-
-	}
-
-	// POST: Invoice/Update/5
-	[HttpPost]
+    [HttpPost]
 	[ValidateAntiForgeryToken]
-	public async Task<ActionResult> UpdateAsync(InvoiceCreateVM vM, CancellationToken cancellationToken)
+	public async Task<ActionResult> UpdateAsync(InvoiceCreateVM vM, CancellationToken cancelToken)
 	{
 		if (!ModelState.IsValid)
 			return View();
 
-		var userId = User.Identity!.GetUserId().ToInt();
-
-		// update it.
-		await _invoiceService.UpdateAsync(vM, userId, cancellationToken);
+        int userId = User.Identity!.GetUserId().ToInt();
+		await _invoiceService.UpdateAsync(vM, userId, cancelToken);
 
 		return RedirectToAction(nameof(Index), vM.InvoiceNumber);
 	}
 
 
 
-	// GET: Invoice/Delete/5
 	[HttpGet]
-	public async Task<ActionResult> Delete(int id, CancellationToken cancellationToken)
+	public async Task<ActionResult> Delete(int id, CancellationToken cancelToken)
 	{
 		var userId = User.Identity!.GetUserId().ToInt();
-		var invoice = await _invoiceService.GetAsync(userId: userId, invoiceNumber: id, cancellationToken);
+		var invoice = await _invoiceService.GetAsync(userId: userId, invoiceNumber: id, cancelToken);
 
 		if (invoice is null)
 			return NotFound();
@@ -141,10 +132,9 @@ public class InvoiceController(IInvoiceService invoiceService) : Controller
 		return View(invoiceDeleteVM);
 	}
 
-	// POST: Invoice/Delete/5
 	[HttpPost]
 	[ValidateAntiForgeryToken]
-	public async Task<ActionResult> DeleteAsync(InvoiceDeleteVM vM, CancellationToken cancellationToken)
+	public async Task<ActionResult> DeleteAsync(InvoiceDeleteVM vM, CancellationToken cancelToken)
 	{
 		if (!ModelState.IsValid)
 			return View(vM);
@@ -153,10 +143,10 @@ public class InvoiceController(IInvoiceService invoiceService) : Controller
 
 		try
 		{
-			await _invoiceService.DeleteAsync(userId, vM.InvoiceNumber, cancellationToken);
+			await _invoiceService.DeleteAsync(userId, vM.InvoiceNumber, cancelToken);
 			return RedirectToAction(nameof(List));
 		}
-        catch (KeyNotFoundException e)
+        catch (NullReferenceException e)
 		{
 			ModelState.AddModelError("", e.Message);
 		}

@@ -74,7 +74,7 @@ public class ApplicationDbContext : IdentityDbContext<User, Role, int>
 
 				if (val.HasValue())
 				{
-					var newVal = val.Fa2En().FixPersianChars();
+					var newVal = val.Trim().Fa2En().FixPersianChars();
 					if (newVal == val)
 						continue;
 					property.SetValue(item.Entity, newVal, null);

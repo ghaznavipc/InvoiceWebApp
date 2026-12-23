@@ -18,7 +18,7 @@ public class Repository<TEntity> : IRepository<TEntity> where TEntity : class, I
     }
 
     #region Async Method
-    public virtual async Task<TEntity> GetByIdAsync(CancellationToken cancellationToken, params object[] ids)
+    public virtual async Task<TEntity?> GetByIdAsync(CancellationToken cancellationToken, params object[] ids)
     {
         return await Entities.FindAsync(ids, cancellationToken);
     }
@@ -73,7 +73,7 @@ public class Repository<TEntity> : IRepository<TEntity> where TEntity : class, I
     #endregion
 
     #region Sync Methods
-    public virtual TEntity GetById(params object[] ids)
+    public virtual TEntity? GetById(params object[] ids)
     {
         return Entities.Find(ids);
     }

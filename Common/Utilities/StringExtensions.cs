@@ -148,14 +148,12 @@ public static class StringExtensions
 				  .Replace("ھ", "ه");//.Replace("ئ", "ی");
     }
 
-    public static string CleanString(this string? str)
+    public static string? CleanString(this string? str)
     {
-        return str?.Trim().FixPersianChars().Fa2En() ?? string.Empty;
+        return str?.Trim().FixPersianChars().Fa2En();
     }
 
     public static string? NullIfEmpty(this string? str) => str?.Length == 0 ? null : str;
-
-    public static string EmptyIfNull(this string? str) => str ?? string.Empty;
 
     public static string NormalizeTime(this string? time)
     {
